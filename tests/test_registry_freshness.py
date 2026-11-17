@@ -434,6 +434,12 @@ class SelfHealTest(FreshnessFixture):
             registry.refresh_runtime_snapshots(budget_seconds=0)
         self.assertEqual(before, {path: path.read_bytes() for path in registry.REQUIRED_SNAPSHOT_SHAPES})
 
+    def test_query_snapshot_refresh_budget_is_tight_and_per_command_deadline_is_strict(self) -> None:
+        self.assertEqual(registry.SNAPSHOT_AUTOHEAL_BUDGET_SECONDS, 12)
+        with mock.patch.object(registry.time, "monotonic", return_value=100.0):
+            timeout = registry._deadline_timeout(60, 100.125, "codex plugin list")
+        self.assertEqual(timeout, 0.125)
+
     def test_rebuild_inside_the_registry_lock_does_not_deadlock(self) -> None:
         errors: list[BaseException] = []
 

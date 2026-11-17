@@ -2371,7 +2371,7 @@ def _deadline_timeout(default: float, deadline: Optional[float], label: str) -> 
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise subprocess.TimeoutExpired(label, 0)
-    return max(1.0, min(default, remaining))
+    return min(default, remaining)
 
 
 def refresh_runtime_snapshots(budget_seconds: Optional[float] = None) -> None:
@@ -3704,7 +3704,7 @@ SNAPSHOT_REFRESH_STALENESS = (
 # Total wall-clock budget for re-capturing harness snapshots on the query path.
 # `claude mcp list` health-checks every configured server and can take minutes;
 # past this budget the query rebuilds from the last snapshots and says so.
-SNAPSHOT_AUTOHEAL_BUDGET_SECONDS = 45
+SNAPSHOT_AUTOHEAL_BUDGET_SECONDS = 12
 
 
 def ensure_query_registry_fresh(output: Path) -> Optional[list[dict[str, Any]]]:
