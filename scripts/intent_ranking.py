@@ -193,6 +193,15 @@ _TASK_CONNECTOR_RE = re.compile(r"\b(?:and\s+then|then|and|und\s+dann|dann|und)\
 _DATA_ACTION_RE = re.compile(r"\b(analy[sz]e|aggregate|compute|tabulate|plot|summari[sz]e|analysier\w*)\b")
 _DATA_TARGET_RE = re.compile(r"\b(csv|spreadsheet|dataset|data\s+set|workbook|tabular\s+data)\b")
 
+
+def starts_requested_action(clause: str) -> bool:
+    """Distinguish an actionable phase from a conjunction joining nouns or examples."""
+    text = re.sub(r"^(?:please\s+|then\s+|also\s+|bitte\s+|dann\s+)+", "", fold_text(clause))
+    return any(pattern.match(text) for pattern in (
+        _DIRECTIVE_VERB_RE, _PROSE_VERB_RE, _SWE_ACTION_RE, _LIT_ACTION_RE,
+        _ADVISORY_ACTION_RE, _DATA_ACTION_RE,
+    ))
+
 # ---------------------------------------------------------------- language & narrow subdomain scoping
 
 _LANGUAGE_PATTERNS: dict[str, re.Pattern[str]] = {
@@ -427,7 +436,10 @@ _REC_CATEGORY_ROLES: dict[str, str] = {
 }
 
 
-def classify_record_role(record: dict[str, Any]) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+RecordRole = tuple[frozenset[str], frozenset[str], frozenset[str]]
+
+
+def classify_record_role(record: dict[str, Any]) -> RecordRole:
     """Return (roles, specialist_subdomains, explicit_languages) for a capability record."""
     name = fold_text(str(record.get("name", "")))
     desc = fold_text(str(record.get("description", "")))
@@ -484,7 +496,7 @@ def _languages_compatible(query_langs: frozenset[str], record_langs: frozenset[s
 
 
 def intent_score_adjustment(
-    record: dict[str, Any], profile: QueryIntentProfile
+    record: dict[str, Any], profile: QueryIntentProfile, *, cached_role: RecordRole | None = None,
 ) -> tuple[float, float]:
     """Return (multiplier, additive_bonus) aligning a capability with the query's intents.
 
@@ -498,7 +510,7 @@ def intent_score_adjustment(
     if not profile.intents:
         return 1.0, 0.0
 
-    rec_roles, rec_subdomains, rec_langs = classify_record_role(record)
+    rec_roles, rec_subdomains, rec_langs = cached_role if cached_role is not None else classify_record_role(record)
 
     # Language-stack mismatch on software tasks (e.g. kotlin-review on TypeScript+pytest)
     if (

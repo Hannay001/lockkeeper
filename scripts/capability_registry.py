@@ -4839,7 +4839,9 @@ def semantic_query_for_intent(
 
 
 def ranked_records(
-    records: list[dict[str, Any]], query: str, runtime: str, output: Path
+    records: list[dict[str, Any]], query: str, runtime: str, output: Path, *,
+    roles: dict[int, intent_ranking.RecordRole] | None = None,
+    adjustments: dict[int, tuple[float, float]] | None = None,
 ) -> list[tuple[float, dict[str, Any]]]:
     compatible = [
         record
@@ -4897,7 +4899,7 @@ def ranked_records(
             score *= SEMANTIC_ABSENCE_FACTOR
         score += SEMANTIC_BONUS * normalized_cosine(cosine)
         if score > 0:
-            mult, bonus = intent_ranking.intent_score_adjustment(record, profile)
+            mult, bonus = route_intent_adjustment(record, profile, roles, adjustments)
             score = score * mult + bonus
         blended.append((score, record))
 
@@ -4918,6 +4920,27 @@ def ranked_records(
         seen.add(key)
         unique.append((score, record))
     return unique
+
+
+def route_intent_adjustment(
+    record: dict[str, Any], profile: intent_ranking.QueryIntentProfile,
+    roles: dict[int, intent_ranking.RecordRole] | None,
+    adjustments: dict[int, tuple[float, float]] | None = None,
+) -> tuple[float, float]:
+    if not profile.intents:
+        return 1.0, 0.0
+    key = id(record)
+    if adjustments is not None and key in adjustments:
+        return adjustments[key]
+    role = None
+    if roles is not None:
+        role = roles.get(key)
+        if role is None:
+            role = roles[key] = intent_ranking.classify_record_role(record)
+    score = intent_ranking.intent_score_adjustment(record, profile, cached_role=role)
+    if adjustments is not None:
+        adjustments[key] = score
+    return score
 
 
 def duplicate_key(record: dict[str, Any]) -> tuple[str, str, str]:
@@ -5045,11 +5068,15 @@ def capability_provenance(record: dict[str, Any]) -> tuple[str, bool]:
         # reads and then follows. Skill-body injection does not apply. (Its tool OUTPUT is
         # still untrusted data under the general rules -- a different axis, not this one.)
         return ("mcp-connector", False)
-    path = Path(source_path).expanduser()
-    if any(path_is_under(path, root) for root in ROUTER_CONFIG.first_party_roots):
+    path = Path(source_path).expanduser().resolve(strict=False)
+
+    def under(root: Path) -> bool:
+        return path.is_relative_to(root.resolve(strict=False))
+
+    if any(under(root) for root in ROUTER_CONFIG.first_party_roots):
         return ("first-party", False)
     for _runtime, root in PLUGIN_CACHE_ROOTS:
-        if path_is_under(path, root):
+        if under(root):
             return ("plugin-cache", True)
     return ("external", True)
 
@@ -5482,6 +5509,13 @@ def bundle(
     pack = policy_pack_for(project)
     profile = intent_ranking.classify_query_intent(query)
     intents = query_intents(profile.directive)
+    if len(profile.intents) == 1:
+        # A recognized job with a long list of nouns or examples does not need
+        # a full independent ranking for each conjunction. Preserve explicit
+        # phases of the same kind, all cross-role mixes, and the legacy fallback
+        # when the classifier has no known role for the request.
+        requests = [clause for clause in intents if intent_ranking.starts_requested_action(clause)]
+        intents = requests if len(requests) > 1 else []
     if intents:
         # One sidecar process embeds the task and every intent together; the
         # ranked_records() calls below then read the memoized results.
@@ -5491,7 +5525,9 @@ def bundle(
             cross_terms = intent_ranking.cross_lingual_expansion_terms(task_profile.directive)
             semantic_queries.append(semantic_query_for_intent(task, task_profile, cross_terms))
         semantic_hits_many(output, semantic_queries, registry_manifest_fingerprint(str(output)), runtime)
-    ranked = ranked_records(records, query, runtime, output)
+    roles: dict[int, intent_ranking.RecordRole] = {}
+    adjustments: dict[int, tuple[float, float]] = {}
+    ranked = ranked_records(records, query, runtime, output, roles=roles, adjustments=adjustments)
 
     def route_candidate(record: dict[str, Any]) -> bool:
         return not policy_denies(pack, record) and (
@@ -5502,24 +5538,15 @@ def bundle(
     # the lexical fallback when no eligible primary aligns with the request.
     # Explicit policy choices still go through the ordinary add() checks.
     prune_off_intent = False
-    adjustments: dict[str, tuple[float, float]] = {}
-
     def off_intent(record: dict[str, Any]) -> bool:
         if not prune_off_intent:
             return False
-        score = adjustments.get(record["id"])
-        if score is None:
-            score = intent_ranking.intent_score_adjustment(record, profile)
-        return score[0] <= intent_ranking.OFF_INTENT_MULTIPLIER
+        return route_intent_adjustment(record, profile, roles, adjustments)[0] <= intent_ranking.OFF_INTENT_MULTIPLIER
 
     if profile.intents:
-        adjustments = {
-            record["id"]: intent_ranking.intent_score_adjustment(record, profile)
-            for _, record in ranked
-        }
         prune_off_intent = any(
             score > 0 and record["type"] in PRIMARY_TYPES
-            and adjustments[record["id"]][1] > 0 and route_candidate(record)
+            and route_intent_adjustment(record, profile, roles, adjustments)[1] > 0 and route_candidate(record)
             for score, record in ranked
         )
         if prune_off_intent:
@@ -5534,7 +5561,7 @@ def bundle(
 
     def rank(text: str) -> list[tuple[float, dict[str, Any]]]:
         ordered = [
-            (score, record) for score, record in ranked_records(records, text, runtime, output)
+            (score, record) for score, record in ranked_records(records, text, runtime, output, roles=roles)
             if not off_intent(record)
         ]
         if decision_scores and decision is not None:

@@ -198,6 +198,19 @@ class IntentRankingUnitTest(unittest.TestCase):
         result = registry.bundle(FIXTURE_RECORDS, query, "claude", "", 8, self.output)
         self.assertFalse(any(item["reason"].startswith("Primary method for:") for item in result["bundle"]))
 
+    def test_topic_list_does_not_trigger_separate_rankings(self) -> None:
+        query = "Debug the Python exception in the parser and the related environment and dependency output."
+        self.assertTrue(registry.query_intents(query))
+        with mock.patch.object(registry, "ranked_records", wraps=registry.ranked_records) as ranked:
+            registry.bundle(FIXTURE_RECORDS, query, "claude", "", 8, self.output)
+        self.assertEqual(ranked.call_count, 1)
+
+    def test_separate_actions_in_one_role_keep_separate_rankings(self) -> None:
+        query = "Debug the TypeScript validation bug and then review the Kotlin changes."
+        with mock.patch.object(registry, "ranked_records", wraps=registry.ranked_records) as ranked:
+            registry.bundle(FIXTURE_RECORDS, query, "claude", "", 8, self.output)
+        self.assertEqual(ranked.call_count, 3)
+
     def test_email_as_script_input_does_not_request_writing(self) -> None:
         intent = intent_ranking.classify_query_intent("Write a Python script to parse email headers.")
         self.assertEqual(intent.intents, {"software_engineering"})
