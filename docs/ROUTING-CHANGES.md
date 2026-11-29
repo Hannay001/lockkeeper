@@ -14,7 +14,7 @@ formats without taking over task execution.
 | Optional specialization | Installing a domain workflow must not be a prerequisite for routing | Existing canonical discovery and policy preferences; no special skill names or writing dependencies in the engine | Temporary roots with no personalized skills: discovery, deduplication, verified technical routing and an audit verdict, then optional registration and selection of a different specialist | Verified |
 | Hook output contracts | One hook output could not be consumed by all runtimes | `scripts/route_hook.py`, `pyproject.toml`: Claude and Codex `UserPromptSubmit` JSON, Antigravity `injectSteps`, plain text; packaged intent helper | `tests/test_route_hook.py`: formats, empty/no-op and error handling, repeat invocation, source trust; native CLI probes | Implemented |
 | Snapshot recovery | A slow provider inventory command could stall ordinary queries | `scripts/capability_registry.py`: cap automatic snapshot refresh at 12 seconds and use the last snapshots when it times out; rebuild itself is outside this budget | `tests/test_registry_freshness.py`: subsecond remaining deadline and existing freshness/fallback tests | Implemented separately |
-| Provider setup | Valid stdout does not prove a provider ran a hook or used a skill | [Configuration](CONFIGURATION.md#hook-formats-and-provider-wiring): optional native setup, shared registry scope, MCP fallback | Claude and Codex hook invocation observed; Codex and Antigravity skill reads and output observed; Pi context injection observed before inference; Jcode MCP routing observed without native injection | Authenticated Pi execution not established |
+| Provider setup | Valid stdout does not prove a provider ran a hook or used a skill | [Configuration](CONFIGURATION.md#hook-formats-and-provider-wiring): optional native setup, registry scope, MCP fallback | Native Claude hook delivered context; Codex output contract and ordinary execution checked separately; Pi callback emitted a hidden route; Antigravity recognizes the injection format and still enforces file access; Jcode MCP routing checked | Invocation, skill reads and inference depend on the runtime, trust, and permissions |
 | Security boundary | Discovering a source must not authorize it | Existing trusted-root and policy checks on emitted paths, external-source warnings, separate [audit and tool gate](FIREWALL.md) | Source-path trust, audit, policy deny and quarantine suites | Existing boundary preserved |
 
 ## Compatibility and limits
@@ -35,8 +35,8 @@ python -m unittest discover -s tests -p 'test_*.py' -t .
 python scripts/bench_route_latency.py --records 26000 --tasks 5 --max-p50 4.0
 ```
 
-The isolated macOS Python 3.14 run passed 433 tests. The existing synthetic
-latency gate on the same machine measured **3.669 s p50** and **4.391 s max**
+The isolated macOS Python 3.14 run passed 434 tests. The existing synthetic
+latency gate on the same machine measured **3.900 s p50** and **4.374 s max**
 across five 180-word routes on 26,000 records. The gate checks p50 (4.0 s), not
 max. These are single-machine observations, not a before/after speedup, a new
 quality benchmark, a network latency measurement or a service guarantee.
@@ -52,5 +52,7 @@ behavior, harness preloads, or financial savings.
 ## Change history
 
 The publication branch separates the snapshot deadline correction (`3dab2ce`)
-from the intent and hook implementation (`72393f3`). This report and the
-unreleased changelog document those commits without changing package versions.
+from the intent and hook implementation (`72393f3`). Follow-ups use only the
+directive to seed mixed tasks (`fe79941`), normalize hyphenated email requests
+against English catalogs (`b38392f`), and batch the same normalized queries
+used for ranking (`94b6352`). No package version change is needed.
