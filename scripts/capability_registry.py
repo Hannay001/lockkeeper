@@ -4826,6 +4826,18 @@ def damped_query_terms(
     return adjusted
 
 
+def semantic_query_for_intent(
+    query: str, profile: intent_ranking.QueryIntentProfile, cross_terms: tuple[str, ...]
+) -> str:
+    base = (
+        profile.directive
+        if profile.payload and profile.intents == frozenset({"prose_editing"})
+        and len(query_terms(profile.directive)) >= 2
+        else query
+    )
+    return f"{base} {' '.join(cross_terms)}" if cross_terms else base
+
+
 def ranked_records(
     records: list[dict[str, Any]], query: str, runtime: str, output: Path
 ) -> list[tuple[float, dict[str, Any]]]:
@@ -4848,14 +4860,6 @@ def ranked_records(
                 weighted_raw.append((extra, 1.0))
                 existing.add(extra)
         terms = damped_query_terms(weighted_raw, compatible)
-        semantic_base = (
-            profile.directive
-            if profile.intents == frozenset({"prose_editing"})
-            else query
-        )
-        semantic_query = (
-            f"{semantic_base} {' '.join(cross_terms)}" if cross_terms else semantic_base
-        )
     else:
         raw_terms = list(query_terms(query))
         if cross_terms:
@@ -4865,7 +4869,7 @@ def ranked_records(
                     raw_terms.append((extra, 1.0))
                     existing.add(extra)
         terms = damped_query_terms(raw_terms, compatible)
-        semantic_query = f"{query} {' '.join(cross_terms)}" if cross_terms else query
+    semantic_query = semantic_query_for_intent(query, profile, cross_terms)
     aliases = load_aliases(str(output))
     semantic = semantic_hits(output, semantic_query, registry_manifest_fingerprint(str(output)), runtime)
 
@@ -5481,7 +5485,12 @@ def bundle(
     if intents:
         # One sidecar process embeds the task and every intent together; the
         # ranked_records() calls below then read the memoized results.
-        semantic_hits_many(output, [query, *intents], registry_manifest_fingerprint(str(output)), runtime)
+        semantic_queries = []
+        for task in [query, *intents]:
+            task_profile = profile if task == query else intent_ranking.classify_query_intent(task)
+            cross_terms = intent_ranking.cross_lingual_expansion_terms(task_profile.directive)
+            semantic_queries.append(semantic_query_for_intent(task, task_profile, cross_terms))
+        semantic_hits_many(output, semantic_queries, registry_manifest_fingerprint(str(output)), runtime)
     ranked = ranked_records(records, query, runtime, output)
 
     def route_candidate(record: dict[str, Any]) -> bool:
