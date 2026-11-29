@@ -146,12 +146,18 @@ lockkeeper hooks install claude --firewall                      # block hostile 
 | Agent | Skills and tools indexed | How the agent gets its routes |
 |---|:-:|---|
 | Claude Code | ✓ | Automatically on every prompt (`hooks install claude`), or MCP |
-| OpenAI Codex CLI | ✓ | MCP (`lockkeeper mcp`) or CLI |
+| OpenAI Codex CLI | ✓ | Optional `UserPromptSubmit` hook, MCP or CLI |
 | Cursor, Windsurf, Cline | ✓ | MCP |
 | GitHub Copilot, Gemini CLI, OpenCode | ✓ | MCP |
 | Jcode, Hermes | ✓ | MCP or CLI |
+| Pi, Antigravity CLI | Shared registry | Optional native extension or hook, respectively |
 
 Lockkeeper reads the formats you already use: `SKILL.md` Agent Skills, agents and commands in Markdown, plugin manifests, and MCP server configs. The installer also detects agent tools it doesn't know by name.
+
+See [provider wiring and hook formats](docs/CONFIGURATION.md#hook-formats-and-provider-wiring)
+and [intent-aware relevance](docs/ARCHITECTURE.md#intent-aware-relevance). Routing
+suggests capabilities based on what the user asks to do, not just what the prompt is
+about. Specialized skills are ordinary registrations, not prerequisites.
 
 ## Proven on a public benchmark
 

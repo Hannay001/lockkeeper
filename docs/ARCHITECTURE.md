@@ -14,7 +14,11 @@ config (router_config.py)
 ```
 
 - **Discovery** walks skill roots and plugin caches per runtime, parses
-  SKILL.md frontmatter, imports MCP/plugin/tool snapshots.
+  SKILL.md frontmatter, imports MCP/plugin/tool snapshots. Symlinks to one
+  trusted canonical skill are one capability with multiple registrations.
+  Search deduplicates copies by type, name and description. Different
+  descriptions keep namesakes searchable, although a bundle avoids taking
+  multiple variants with the same normalized name and type.
 - **Registry** writes `registry.jsonl`, `registrations.jsonl`, category
   shards, and a manifest with a content fingerprint, a capability-scoped
   config fingerprint, and a discovery watch. Queries self-heal staleness once
@@ -33,6 +37,30 @@ config (router_config.py)
   integration, execution, verification, output. Resource corpora route as one
   capability that carries its best shards as `resources`.
 
+### Intent-aware relevance
+
+The requested action and deliverable can matter more than incidental subject
+words. Drafting an email about a train delay does not imply checking passenger
+compensation. If both actions are requested, a route can include both writing
+and advisory capabilities. The same distinction applies to a script that reads
+email (coding), a literature search followed by a draft (research and writing),
+or a data analysis followed by an explanation (analysis and writing).
+
+`scripts/intent_ranking.py` uses deterministic cues to separate the directive
+from obvious pasted material and identify recognized roles, programming languages,
+and narrow specialties. Payload-only lexical matches get less weight. The
+ranker adjusts matched scores against the detected roles, and dampens mismatched
+language stacks or specialist subdomains. The bundle avoids filling empty slots
+with strongly off-role matches when an allowed, aligned primary exists. Multiple
+requested roles remain eligible. The existing clause seeding and bundle cap still
+apply. Ambiguous or unrecognized requests retain lexical/semantic matching, and
+the classifier is not a model or an exhaustive language or domain taxonomy.
+
+Lockkeeper selects capabilities for the requesting provider. It does not run them
+or require any particular skill. A domain-specific orchestrator can be a normal
+registered skill, with a preference in a user's policy pack if desired. Its
+internal workflow, validation, and execution remain outside Lockkeeper.
+
 ## Freshness model
 
 A query serves the registry only when all of these hold; otherwise it repairs
@@ -43,7 +71,7 @@ lock) and re-checks:
 |---|---|---|
 | Runtime snapshots are not newer than `registry.jsonl` | 5 stats | rebuild |
 | `registry.jsonl` matches the manifest fingerprint | parse | rebuild |
-| Capability-scoped config fingerprint is unchanged | ~10 small files | snapshots (45s budget, degrades) + rebuild |
+| Capability-scoped config fingerprint is unchanged | ~10 small files | snapshots (12s budget, degrades) + rebuild |
 | Discovery watch: containers of capability folders are unchanged | a few hundred stats | rebuild |
 | Manifest was written by this router version | none | rebuild |
 
