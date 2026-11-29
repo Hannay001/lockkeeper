@@ -156,7 +156,10 @@ Reopen the affected provider session after changing its hook configuration.
 Claude and Codex accept `prompt` or `user_prompt` and receive
 `hookSpecificOutput.additionalContext` with event `UserPromptSubmit`. In Codex, add
 this entry to your existing `hooks` map, preserving other hooks and following the
-runtime's normal review and trust workflow:
+runtime's normal review and trust workflow. Use Codex's `/hooks` review after
+adding or editing a command. An enabled hook may still be reported as `untrusted`
+or `modified` and not run. A successful ordinary model turn is not proof of hook
+invocation. Do not bypass hook trust to verify integration:
 
 ```json
 {"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"lockkeeper route-hook --runtime codex --format codex","timeout":15}]}]}}
