@@ -338,7 +338,7 @@ def classify_query_intent(raw_query: str) -> QueryIntentProfile:
 # concepts only (never topic/domain nouns), so non-English prompts can match
 # English capability descriptions and embeddings without hardcoded hacks.
 _CROSS_LINGUAL_CONCEPTS: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...] = (
-    (re.compile(r"(?<!e-)\bmail\b"), ("email",)),
+    (re.compile(r"\b(?:e[-\u2010\u2011]?)?mail\b"), ("email",)),
     (re.compile(r"\bnachricht\w*\b"), ("message",)),
     (re.compile(r"\b(brief|anschreiben|bewerbung)\b"), ("letter",)),
     (re.compile(r"\b(absatz|absaetze)\b"), ("paragraph",)),

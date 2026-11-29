@@ -126,6 +126,13 @@ class IntentRankingUnitTest(unittest.TestCase):
         self.assertNotIn("legal-correspondence", top[:1])
         self.assertNotIn("fundraising-email", top[:1])
 
+    def test_hyphenated_deliverable_matches_an_english_catalog_without_embeddings(self) -> None:
+        query = "Schreibe eine kurze höfliche E-Mail: Die U-Bahn hatte Verspätung und ich komme später."
+        editor = make_skill("plain-language-editor", "Draft and polish email and prose.", category="writing")
+        with mock.patch.object(registry, "semantic_hits", return_value={}):
+            result = registry.bundle([editor, FIXTURE_RECORDS[2]], query, "claude", "", 8, self.output)
+        self.assertEqual([item["name"] for item in result["bundle"]], ["plain-language-editor"])
+
     def test_academic_paragraph_humanization_ranks_writing_above_literature_search(self) -> None:
         query = "Humanize this methods paragraph about sleep and attention without changing numbers or citations."
         profile = intent_ranking.classify_query_intent(query)
