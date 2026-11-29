@@ -76,6 +76,43 @@ class RouteHookTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(out.startswith("Lockkeeper matched this request"))
 
+    def test_codex_and_antigravity_formats_match_provider_contracts(self) -> None:
+        shared_records = [
+            {**rec, "runtimes": ["claude", "codex", "shared"]}
+            for rec in RECORDS
+        ]
+        with mock.patch.object(route_hook, "load_records", return_value=shared_records):
+            code, out = self.hook(
+                json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": "count TCP flows in capture.pcap"}),
+                "--runtime", "codex", "--format", "codex",
+            )
+            self.assertEqual(code, 0)
+            self.assertIn("pcap-analysis", json.loads(out)["hookSpecificOutput"]["additionalContext"])
+
+            code, out = self.hook(
+                json.dumps({"lastUserInput": "count TCP flows in capture.pcap", "invocationNum": 1}),
+                "--runtime", "antigravity", "--format", "antigravity",
+            )
+            self.assertEqual(code, 0)
+            injected = json.loads(out)["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("pcap-analysis", injected)
+
+            # Follow-up model invocations within the same turn must emit empty JSON {} cleanly.
+            code, out = self.hook(
+                json.dumps({"lastUserInput": "count TCP flows in capture.pcap", "invocationNum": 2}),
+                "--runtime", "antigravity", "--format", "antigravity",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out), {})
+
+            # Non-routable prompts in Antigravity mode also return valid empty JSON {}.
+            code, out = self.hook(
+                json.dumps({"lastUserInput": "thanks!", "invocationNum": 1}),
+                "--runtime", "antigravity", "--format", "antigravity",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out), {})
+
     def test_nothing_is_added_when_there_is_nothing_to_route(self) -> None:
         for prompt in ("thanks!", "/clear", "", "ok go", "tell me a joke about otters"):
             with self.subTest(prompt=prompt):

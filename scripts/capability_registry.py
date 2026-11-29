@@ -54,6 +54,7 @@ from router_config import (
     user_config_dir,
 )
 import decision_provider
+import intent_ranking
 import telemetry
 
 
@@ -4833,9 +4834,40 @@ def ranked_records(
         for record in records
         if record_is_eligible(record, runtime) and record_is_rankable(record)
     ]
-    terms = damped_query_terms(query_terms(query), compatible)
+    profile = intent_ranking.classify_query_intent(query)
+    cross_terms = intent_ranking.cross_lingual_expansion_terms(profile.directive)
+    if profile.payload and len(query_terms(profile.directive)) >= 2:
+        directive_terms = {term for term, _ in query_terms(profile.directive)}
+        weighted_raw = [
+            (term, weight if term in directive_terms else weight * 0.35)
+            for term, weight in query_terms(query)
+        ]
+        existing = {term for term, _ in weighted_raw}
+        for extra in cross_terms:
+            if extra not in existing:
+                weighted_raw.append((extra, 1.0))
+                existing.add(extra)
+        terms = damped_query_terms(weighted_raw, compatible)
+        semantic_base = (
+            profile.directive
+            if profile.intents == frozenset({"prose_editing"})
+            else query
+        )
+        semantic_query = (
+            f"{semantic_base} {' '.join(cross_terms)}" if cross_terms else semantic_base
+        )
+    else:
+        raw_terms = list(query_terms(query))
+        if cross_terms:
+            existing = {term for term, _ in raw_terms}
+            for extra in cross_terms:
+                if extra not in existing:
+                    raw_terms.append((extra, 1.0))
+                    existing.add(extra)
+        terms = damped_query_terms(raw_terms, compatible)
+        semantic_query = f"{query} {' '.join(cross_terms)}" if cross_terms else query
     aliases = load_aliases(str(output))
-    semantic = semantic_hits(output, query, registry_manifest_fingerprint(str(output)), runtime)
+    semantic = semantic_hits(output, semantic_query, registry_manifest_fingerprint(str(output)), runtime)
 
     lexical = zip(lexical_scores(compatible, query, runtime, terms, aliases), compatible)
     blended: list[tuple[float, dict[str, Any]]] = []
@@ -4860,6 +4892,9 @@ def ranked_records(
             # exactly when the router is already lexical-only.
             score *= SEMANTIC_ABSENCE_FACTOR
         score += SEMANTIC_BONUS * normalized_cosine(cosine)
+        if score > 0:
+            mult, bonus = intent_ranking.intent_score_adjustment(record, profile)
+            score = score * mult + bonus
         blended.append((score, record))
 
     shards = [record for record in records if record.get("parent") and record_is_eligible(record, runtime)]
@@ -5447,17 +5482,45 @@ def bundle(
         # ranked_records() calls below then read the memoized results.
         semantic_hits_many(output, [query, *intents], registry_manifest_fingerprint(str(output)), runtime)
     ranked = ranked_records(records, query, runtime, output)
+    profile = intent_ranking.classify_query_intent(query)
+
+    def route_candidate(record: dict[str, Any]) -> bool:
+        return not policy_denies(pack, record) and (
+            not verify_sources or record_source_is_trusted(record)
+        )
+
+    # Do not pad an aligned bundle with known off-role topic matches. Keep
+    # the lexical fallback when no eligible primary aligns with the request.
+    # Explicit policy choices still go through the ordinary add() checks.
+    off_intent_ids: set[str] = set()
+    if profile.intents:
+        adjustments = {
+            record["id"]: intent_ranking.intent_score_adjustment(record, profile)
+            for _, record in ranked
+        }
+        if any(
+            score > 0 and record["type"] in PRIMARY_TYPES
+            and adjustments[record["id"]][1] > 0 and route_candidate(record)
+            for score, record in ranked
+        ):
+            off_intent_ids = {
+                key for key, (multiplier, _) in adjustments.items()
+                if multiplier <= intent_ranking.OFF_INTENT_MULTIPLIER
+            }
+            ranked = [(score, record) for score, record in ranked if record["id"] not in off_intent_ids]
     decision_scores: dict[str, float] = {}
     if decision is not None:
         decision_scores = decision(
             ranked,
-            lambda record: not policy_denies(pack, record)
-            and (not verify_sources or record_source_is_trusted(record)),
+            route_candidate,
         )
         ranked = decision_provider.blend(ranked, decision_scores, decision.settings.weight)
 
     def rank(text: str) -> list[tuple[float, dict[str, Any]]]:
-        ordered = ranked_records(records, text, runtime, output)
+        ordered = [
+            (score, record) for score, record in ranked_records(records, text, runtime, output)
+            if record["id"] not in off_intent_ids
+        ]
         if decision_scores and decision is not None:
             ordered = decision_provider.blend(ordered, decision_scores, decision.settings.weight)
         return ordered
@@ -5632,6 +5695,11 @@ def bundle(
             "Resolve current library documentation.",
         )
 
+    ranked_scores_by_id = {record["id"]: score for score, record in ranked}
+    top_ranked_primary = next(
+        (score for score, record in ranked if record["type"] in PRIMARY_TYPES),
+        0.0,
+    )
     for prefer_rule in pack.get("prefer", []):
         if not isinstance(prefer_rule, dict):
             continue
@@ -5648,11 +5716,18 @@ def bundle(
                 (key, value), = choice.items()
                 record_type = None if key == "tool" else key
                 resolved = choose([str(value)], {record_type} if record_type else None)
+                preferred_score = (
+                    max(ranked_scores_by_id.get(resolved["id"], 0.0), top_ranked_primary + 1.0)
+                    if resolved is not None and lane == "primary"
+                    else max(ranked_scores_by_id.get(resolved["id"], 0.0), 1.0)
+                    if resolved is not None
+                    else 1.0
+                )
                 add(
                     resolved,
                     lane,
                     str(prefer_rule.get("why", "Policy-pack preferred capability.")),
-                    score=1.0,
+                    score=preferred_score,
                 )
                 # Satisfied when the choice is in the bundle now, including when an
                 # earlier lane already selected it (add() de-duplicates silently).

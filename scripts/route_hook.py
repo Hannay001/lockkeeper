@@ -28,19 +28,41 @@ import capability_registry as registry
 MAX_STDIN_CHARS = 1_000_000
 MIN_CONTENT_TERMS = 2
 SKIPPED_LANES = {"execution"}
-RUNTIMES = ["claude", "codex", "hermes", "jcode", "shared"]
+RUNTIMES = ["claude", "codex", "hermes", "jcode", "pi", "antigravity", "shared"]
+RUNTIME_REGISTRY_ALIAS = {
+    "pi": "shared",
+    "antigravity": "shared",
+}
 
 
-def prompt_from_payload(raw: str) -> str:
-    """The prompt from a UserPromptSubmit payload, or the raw text if it isn't JSON."""
+def _parse_payload(raw: str) -> Optional[dict[str, Any]]:
     try:
         payload = json.loads(raw)
     except (ValueError, RecursionError):
-        return raw
-    if isinstance(payload, dict):
-        prompt = payload.get("prompt") or payload.get("user_prompt") or ""
-        return prompt if isinstance(prompt, str) else ""
-    return ""
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def prompt_from_payload(raw: str) -> str:
+    """The prompt from a hook payload (Claude/Codex/Pi/Antigravity), or raw text if not JSON."""
+    payload = _parse_payload(raw)
+    if payload is None:
+        try:
+            json.loads(raw)
+            return ""
+        except (ValueError, RecursionError):
+            return raw
+    prompt = payload.get("prompt") or payload.get("user_prompt") or payload.get("lastUserInput") or ""
+    return prompt if isinstance(prompt, str) else ""
+
+
+def should_skip_invocation(raw: str) -> bool:
+    """Skip repeat PreInvocation calls within the same turn (invocationNum > 1)."""
+    payload = _parse_payload(raw)
+    if payload is None:
+        return False
+    inv = payload.get("invocationNum")
+    return isinstance(inv, int) and not isinstance(inv, bool) and inv > 1
 
 
 def worth_routing(prompt: str) -> bool:
@@ -98,29 +120,46 @@ def run(argv: list[str], output: Path, project: str = "") -> int:
         help="bundle size, 3-20 (default: the bundle_size setting, 10 unless changed)",
     )
     parser.add_argument(
-        "--format", choices=["claude", "text"], default="claude",
-        help="claude: hookSpecificOutput JSON; text: plain context on stdout",
+        "--format", choices=["claude", "codex", "antigravity", "text"], default="claude",
+        help="claude/codex: hookSpecificOutput JSON; antigravity: injectSteps JSON; text: plain context on stdout",
     )
     args = parser.parse_args(argv)
+
+    def _emit_empty() -> int:
+        if args.format == "antigravity":
+            print("{}")
+        return 0
+
     try:
-        prompt = prompt_from_payload(sys.stdin.read(MAX_STDIN_CHARS))
+        raw_stdin = sys.stdin.read(MAX_STDIN_CHARS)
+        if should_skip_invocation(raw_stdin):
+            return _emit_empty()
+        prompt = prompt_from_payload(raw_stdin)
         query, _clipped = registry.focus_query(prompt)
         if not worth_routing(query):
-            return 0
+            return _emit_empty()
         records = load_records(output)
         if not records:
-            return 0
+            return _emit_empty()
         low, high = registry.BUNDLE_SIZE_RANGE
         size = registry.configured_bundle_size() if args.max_count is None else min(max(args.max_count, low), high)
-        result = registry.bundle(records, query, args.runtime, project, size, output, verify_sources=True)
+        effective_runtime = RUNTIME_REGISTRY_ALIAS.get(args.runtime, args.runtime)
+        result = registry.bundle(records, query, effective_runtime, project, size, output, verify_sources=True)
         text = context_text(result)
     except Exception as error:  # noqa: BLE001 - a routing hint must never block a prompt
         print(f"lockkeeper route-hook: skipped ({type(error).__name__})", file=sys.stderr)
-        return 0
+        return _emit_empty()
     if not text:
-        return 0
+        return _emit_empty()
     if args.format == "text":
         print(text)
+    elif args.format == "antigravity":
+        print(
+            json.dumps(
+                {"injectSteps": [{"systemMessage": {"systemMessage": text}}]},
+                ensure_ascii=False,
+            )
+        )
     else:
         print(
             json.dumps(
