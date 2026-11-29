@@ -185,6 +185,12 @@ class IntentRankingUnitTest(unittest.TestCase):
         names = {item["name"] for item in result["bundle"]}
         self.assertTrue({"fahrgastrechte", "prose-editor"} <= names)
 
+    def test_pasted_text_never_seeds_primary_clauses(self) -> None:
+        query = "Rewrite this short email: The train stopped and compensation is mentioned in the notice."
+        self.assertTrue(intent_ranking.classify_query_intent(query).payload)
+        result = registry.bundle(FIXTURE_RECORDS, query, "claude", "", 8, self.output)
+        self.assertFalse(any(item["reason"].startswith("Primary method for:") for item in result["bundle"]))
+
     def test_email_as_script_input_does_not_request_writing(self) -> None:
         intent = intent_ranking.classify_query_intent("Write a Python script to parse email headers.")
         self.assertEqual(intent.intents, {"software_engineering"})

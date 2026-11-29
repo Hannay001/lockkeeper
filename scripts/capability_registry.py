@@ -5476,13 +5476,13 @@ def bundle(
     """
     ensure_router_config_valid()
     pack = policy_pack_for(project)
-    intents = query_intents(query)
+    profile = intent_ranking.classify_query_intent(query)
+    intents = query_intents(profile.directive)
     if intents:
         # One sidecar process embeds the task and every intent together; the
         # ranked_records() calls below then read the memoized results.
         semantic_hits_many(output, [query, *intents], registry_manifest_fingerprint(str(output)), runtime)
     ranked = ranked_records(records, query, runtime, output)
-    profile = intent_ranking.classify_query_intent(query)
 
     def route_candidate(record: dict[str, Any]) -> bool:
         return not policy_denies(pack, record) and (
@@ -5492,22 +5492,29 @@ def bundle(
     # Do not pad an aligned bundle with known off-role topic matches. Keep
     # the lexical fallback when no eligible primary aligns with the request.
     # Explicit policy choices still go through the ordinary add() checks.
-    off_intent_ids: set[str] = set()
+    prune_off_intent = False
+    adjustments: dict[str, tuple[float, float]] = {}
+
+    def off_intent(record: dict[str, Any]) -> bool:
+        if not prune_off_intent:
+            return False
+        score = adjustments.get(record["id"])
+        if score is None:
+            score = intent_ranking.intent_score_adjustment(record, profile)
+        return score[0] <= intent_ranking.OFF_INTENT_MULTIPLIER
+
     if profile.intents:
         adjustments = {
             record["id"]: intent_ranking.intent_score_adjustment(record, profile)
             for _, record in ranked
         }
-        if any(
+        prune_off_intent = any(
             score > 0 and record["type"] in PRIMARY_TYPES
             and adjustments[record["id"]][1] > 0 and route_candidate(record)
             for score, record in ranked
-        ):
-            off_intent_ids = {
-                key for key, (multiplier, _) in adjustments.items()
-                if multiplier <= intent_ranking.OFF_INTENT_MULTIPLIER
-            }
-            ranked = [(score, record) for score, record in ranked if record["id"] not in off_intent_ids]
+        )
+        if prune_off_intent:
+            ranked = [(score, record) for score, record in ranked if not off_intent(record)]
     decision_scores: dict[str, float] = {}
     if decision is not None:
         decision_scores = decision(
@@ -5519,7 +5526,7 @@ def bundle(
     def rank(text: str) -> list[tuple[float, dict[str, Any]]]:
         ordered = [
             (score, record) for score, record in ranked_records(records, text, runtime, output)
-            if record["id"] not in off_intent_ids
+            if not off_intent(record)
         ]
         if decision_scores and decision is not None:
             ordered = decision_provider.blend(ordered, decision_scores, decision.settings.weight)
