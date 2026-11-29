@@ -103,7 +103,7 @@ plugin enablement, and Lockkeeper's own config.
   re-indexes on the next query.
 - Session state that agents rewrite on their own (project entries, trust prompts,
   model choices) is ignored.
-- Real MCP or plugin changes re-capture agent snapshots under a 45-second budget. If an
+- Real MCP or plugin changes re-capture agent snapshots under a 12-second budget. If an
   agent's CLI is slow or broken, the query rebuilds from config and the last snapshots
   and says so on stderr.
 - Editing the text of an existing `SKILL.md` is picked up by `lockkeeper check` and
@@ -129,8 +129,62 @@ lockkeeper hooks remove claude
 
 The hook (`lockkeeper route-hook`) adds a short list of fitting capabilities to each
 prompt. It never blocks a prompt, skips slash commands and short replies, and never
-waits on a re-index. `--format text` prints plain context for harnesses that expect
-that instead of Claude Code's JSON.
+waits on a re-index: it uses the last readable registry and rechecks source trust for
+selected paths. Use `lockkeeper check`, `lockkeeper rebuild`, or `lockkeeper reindex`
+outside the hook to validate, rebuild, or refresh the optional semantic vectors.
+
+### Hook formats and provider wiring
+
+`lockkeeper route-hook --runtime RUNTIME --format FORMAT` reads one prompt from stdin.
+The runtime selects the registry view, while the format selects the stdout protocol.
+Pi and Antigravity use the `shared` registry view, not a provider-specific inventory.
+The formats do not register hooks or MCP servers. Use an absolute executable path
+if the provider does not inherit your shell's `PATH`.
+
+| Provider / tested interface | Native entry point | Lockkeeper command |
+|---|---|---|
+| Claude Code 2.1.332 | `UserPromptSubmit`, installed by the command above or by the Claude plugin | `lockkeeper route-hook --runtime claude --format claude` (defaults) |
+| Codex CLI 0.172.0 | `UserPromptSubmit` in `~/.codex/hooks.json` | `lockkeeper route-hook --runtime codex --format codex` |
+| Pi 1.7.0 | Optional `before_agent_start` extension | `lockkeeper route-hook --runtime pi --format text` |
+| Antigravity CLI 1.5.19 | `PreInvocation` in `~/.gemini/config/hooks.json` | `lockkeeper route-hook --runtime antigravity --format antigravity` |
+| Jcode | MCP `route` or manual CLI; no equivalent native pre-prompt context hook verified | `lockkeeper mcp` or `lockkeeper route --runtime jcode "<task>"` |
+
+These are tested native interfaces, not minimum supported versions. The checked CLI
+builds can differ from the provider binaries and settings used by a desktop wrapper.
+Reopen the affected provider session after changing its hook configuration.
+
+Claude and Codex accept `prompt` or `user_prompt` and receive
+`hookSpecificOutput.additionalContext` with event `UserPromptSubmit`. In Codex, add
+this entry to your existing `hooks` map, preserving other hooks and following the
+runtime's normal review and trust workflow:
+
+```json
+{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"lockkeeper route-hook --runtime codex --format codex","timeout":15}]}]}}
+```
+
+Antigravity supplies `lastUserInput`. The adapter skips `invocationNum > 1` and
+outputs `injectSteps` with a nested `systemMessage`. No match returns `{}`. Merge
+this named hook into the existing file rather than replacing it:
+
+```json
+{"lockkeeper-route":{"PreInvocation":[{"type":"command","command":"lockkeeper route-hook --runtime antigravity --format antigravity","timeout":10}]}}
+```
+
+For Pi, use an extension to send `event.prompt` to the command in `before_agent_start`
+for user messages, and return a custom message with `display: false` when stdout is
+nonempty. Skip slash commands and fail open. The extension is user configuration;
+Lockkeeper does not install it. The plain-text format is also useful for manual probes:
+
+```sh
+printf '%s\n' 'Debug a Python traceback in parser.py' |
+  lockkeeper route-hook --runtime shared --format text
+```
+
+MCP is separate: registering `lockkeeper mcp` makes `route`, `search`, and `audit`
+callable but does not automatically invoke them. Hook output carries suggestions, not
+skill contents or authorization. The provider still decides whether to load a path or
+call a server, and its approvals and tool permissions still apply. See [Firewall](FIREWALL.md)
+for installation screening and the optional Claude tool gate.
 
 ## Library mode
 

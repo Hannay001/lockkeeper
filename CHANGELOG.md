@@ -2,6 +2,18 @@
 
 All notable changes to Lockkeeper. Versions follow [semantic versioning](https://semver.org).
 
+## Unreleased
+
+- Rank capabilities by the requested work and deliverable, not only the subject
+  matter. Keep genuine mixed tasks, and dampen unrelated specialist and language
+  matches. No specific skill is required.
+- `route-hook` supports Claude and Codex `UserPromptSubmit` JSON, Antigravity
+  `PreInvocation` JSON, and plain text. Claude remains the default. See
+  [optional provider wiring](docs/CONFIGURATION.md#hook-formats-and-provider-wiring).
+- Stop query-driven runtime snapshot refresh after a 12-second budget and use
+  the last snapshots if an agent CLI is slow. Explicit refresh is unchanged.
+- See the [routing change report](docs/ROUTING-CHANGES.md) for scope and verification.
+
 ## 1.4.0 — 2026-09-27
 
 Library mode shrinks the skill list your agent carries into every session, and

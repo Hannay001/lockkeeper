@@ -1,0 +1,56 @@
+# Routing and provider integration change report
+
+## Scope
+
+Capability matching used to give incidental domain words too much influence, and
+some bundles filled slots with low-relevance specialists. The prompt hook also
+only emitted Claude JSON or plain text. The changes below make ranking depend
+more on the requested deliverables and expose provider-compatible context
+formats without taking over task execution.
+
+| Change | Problem addressed | Implementation / component | Verification | Status |
+|---|---|---|---|---|
+| Intent-aware ranking | Terms in pasted text or the topic could outrank the requested work | `scripts/intent_ranking.py` and `scripts/capability_registry.py`: directive/payload weighting, role and stack alignment, specialist damping, and guarded automatic bundle fill | `tests/test_intent_ranking.py`: standalone and mixed writing, advisory, research, coding and data cases | Implemented |
+| Optional specialization | Installing a domain workflow must not be a prerequisite for routing | Existing canonical discovery and policy preferences; no special skill names or writing dependencies in the engine | Temporary roots with no personalized skills: discovery, deduplication, verified technical routing and an audit verdict, then optional registration and selection of a different specialist | Verified |
+| Hook output contracts | One hook output could not be consumed by all runtimes | `scripts/route_hook.py`, `pyproject.toml`: Claude and Codex `UserPromptSubmit` JSON, Antigravity `injectSteps`, plain text; packaged intent helper | `tests/test_route_hook.py`: formats, empty/no-op and error handling, repeat invocation, source trust; native CLI probes | Implemented |
+| Snapshot recovery | A slow provider inventory command could stall ordinary queries | `scripts/capability_registry.py`: cap automatic snapshot refresh at 12 seconds and use the last snapshots when it times out; rebuild itself is outside this budget | `tests/test_registry_freshness.py`: subsecond remaining deadline and existing freshness/fallback tests | Implemented separately |
+| Provider setup | Valid stdout does not prove a provider ran a hook or used a skill | [Configuration](CONFIGURATION.md#hook-formats-and-provider-wiring): optional native setup, shared registry scope, MCP fallback | Claude and Codex hook invocation observed; Codex and Antigravity skill reads and output observed; Pi context injection observed before inference; Jcode MCP routing observed without native injection | Authenticated Pi execution not established |
+| Security boundary | Discovering a source must not authorize it | Existing trusted-root and policy checks on emitted paths, external-source warnings, separate [audit and tool gate](FIREWALL.md) | Source-path trust, audit, policy deny and quarantine suites | Existing boundary preserved |
+
+## Compatibility and limits
+
+Default hook output remains Claude JSON. Existing `--format text` calls and
+configuration schemas remain valid. Add provider hooks only where supported by
+the installed runtime; they are not prerequisites for CLI or MCP routing.
+Discovery roots, canonical deduplication and semantic index rebuild commands did
+not change. Rankings can intentionally change. The intent vocabulary is
+heuristic and incomplete; suggestions may contain noise, and a provider may
+choose not to load a suggested skill. Domain-specific execution, writing
+validation, and personal provider configuration do not belong in this repository.
+
+## Checks and measurement
+
+```sh
+python -m unittest discover -s tests -p 'test_*.py' -t .
+python scripts/bench_route_latency.py --records 26000 --tasks 5 --max-p50 4.0
+```
+
+The isolated macOS Python 3.14 run passed 433 tests. The existing synthetic
+latency gate on the same machine measured **3.669 s p50** and **4.391 s max**
+across five 180-word routes on 26,000 records. The gate checks p50 (4.0 s), not
+max. These are single-machine observations, not a before/after speedup, a new
+quality benchmark, a network latency measurement or a service guarantee.
+
+The route's `savings` count subtracts the number of selected bundle items from
+the number of runtime-eligible, non-denied registry rows (resource shards are
+counted separately). A hook can omit additional lanes, so the header describes
+the underlying bundle count, not how many entries the provider read. Optional
+body-token estimates use local file sizes divided by four, with non-body
+connectors excluded. Neither measure reports actual inference tokens, cache
+behavior, harness preloads, or financial savings.
+
+## Change history
+
+The publication branch separates the snapshot deadline correction (`3dab2ce`)
+from the intent and hook implementation (`72393f3`). This report and the
+unreleased changelog document those commits without changing package versions.
